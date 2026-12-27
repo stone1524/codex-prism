@@ -669,7 +669,10 @@ function mountTokenCalendar(){
     if(e.key===key || e.key===null)sync();
     if(e.key===history && prefs.enabled && !dirty){days=readDays();render();}
   });
-  listen(win,'pagehide',save);
+  // Release the Web Lock during pagehide. Waiting for browser teardown leaves
+  // a gap in which a detached window can send an update to a closed owner.
+  listen(win,'pagehide',disconnect);
+  listen(win,'pageshow',connect);
   listen(doc,'visibilitychange',()=>{if(doc.hidden)save();else refresh();});
 
   // Codex reports a thread-wide cumulative total. Never book earlier history
