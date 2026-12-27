@@ -19,6 +19,28 @@
 
 ---
 
+## 本分支的黑曜轻量模式
+
+本分支基于 [Codex Prism](https://github.com/XiGuaOhh/codex-prism)，为经常切换对话的用户增加了一个可选的深色预设。请使用[本分支的源码](https://github.com/stone1524/codex-prism/tree/main)安装界面和后台服务。下方的 v0.4.7 下载链接指向上游安装包。
+
+按 **Alt + Shift + P**，在**外观**或**系统**中打开**黑曜轻量模式**。该开关默认关闭，再次关闭后恢复原来的配色、壁纸选择和任务反馈。
+
+- 采用黑曜棱镜深色配色，暂停壁纸渲染与媒体传输、用量扫描和任务特效。
+- 支持 CSS 锚点定位的浏览器会让同一个桌宠跟随输入框。切换对话时先保留原生光标，开始打字或输入法组字后再启用平滑光标。
+- 沿用原有的界面热更新文件清单。旧版服务仍可运行普通界面，且不显示新开关。使用新预设需要本分支的后台服务。后续上游界面更新可能覆盖本分支的界面改动。
+
+### 复现切换测试
+
+按下方“工程验证命令”准备浏览器测试依赖，再在 PowerShell 运行以下命令。
+
+```powershell
+$env:PRISM_SWITCH_BENCH = '1'
+node --test --test-name-pattern="Obsidian Lite follows" test/renderer.browser.mjs
+Remove-Item Env:PRISM_SWITCH_BENCH
+```
+
+测试在两个各有 250 轮模拟消息的缓存页面间切换 8 次，每次自动聚焦输入框。报告包含历史消息和输入框查询次数、桌宠挂载次数、光标创建次数及两次动画帧回调耗时。计数反映测试页面中的插件工作量。评估真实客户端从点击到正文可见的延迟，还需要桌面端实测。
+
 ## 平台支持
 
 本仓库提供 Windows 和 Linux 版 Codex Desktop 的安装包，暂不支持 Claude Desktop。
@@ -215,7 +237,7 @@ Wallpaper Engine 为可选功能。默认启动不扫描 Steam，首次打开主
 
 ```powershell
 # 仅从远程仓库安装时执行以下两行
-git clone https://github.com/XiGuaOhh/codex-prism.git
+git clone https://github.com/stone1524/codex-prism.git
 cd codex-prism
 
 # 1. 一键安装快捷方式、注册登录自启守护并立即挂载到当前 Codex

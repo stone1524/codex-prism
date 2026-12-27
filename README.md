@@ -19,6 +19,28 @@
 
 ---
 
+## Obsidian Lite in this fork
+
+This [fork of Codex Prism](https://github.com/XiGuaOhh/codex-prism) adds an optional dark preset for people who switch between chats frequently. Use the [source from this fork](https://github.com/stone1524/codex-prism/tree/main) for the UI and the background service. The v0.4.7 downloads below are upstream packages.
+
+Press **Alt + Shift + P** and choose **Look → Obsidian Lite**. The switch is also available under **System**. It defaults to off. Turn it off again to restore your previous palette, gallery selection and task feedback.
+
+- Lite uses the Obsidian Prism dark palette. It suspends wallpaper rendering and media transfers, usage scans and task decorations.
+- One companion stage follows the composer using CSS anchor positioning in supported browsers. The native caret stays active on navigation until typing or IME composition begins.
+- The UI update manifest is unchanged. Older services can run the ordinary renderer and hide the switch. Install the service from this fork to use the preset. A later upstream UI update may replace fork-specific UI changes.
+
+### Reproduce the chat switch check
+
+With the browser test dependencies described in [Development & Verification](#development--verification), run the following in PowerShell.
+
+```powershell
+$env:PRISM_SWITCH_BENCH = '1'
+node --test --test-name-pattern="Obsidian Lite follows" test/renderer.browser.mjs
+Remove-Item Env:PRISM_SWITCH_BENCH
+```
+
+The check switches eight times between two cached sample pages with 250 turns each and focuses each destination editor. It reports history and composer queries, pet mounts, caret creation and time to two animation frames. The counts describe work performed by Prism in a test page. Measuring click-to-content latency in Codex requires a separate desktop trace.
+
 ## Platform support
 
 This repository ships packages for Codex Desktop on Windows and Linux. Claude Desktop is currently unsupported.
@@ -211,7 +233,7 @@ Installation and normal use require no third-party `npm` dependencies. If you ha
 
 ```powershell
 # Only run the next two lines when installing from the remote repository
-git clone https://github.com/XiGuaOhh/codex-prism.git
+git clone https://github.com/stone1524/codex-prism.git
 cd codex-prism
 
 # 1. Install shortcuts, register silent logon daemon, and attach to Codex

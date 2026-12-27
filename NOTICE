@@ -12,6 +12,11 @@ Obsidian Prism (`https://github.com/RMvdesi/obsidian-prism`) adapted cleanly for
 OpenAI Codex Desktop (Windows MSIX / Electron) starting on 2026-12-14.
 
 Notice of Modification (GPL-3.0 Section 5(a)):
+  - 2026-12-27 stone1524 fork of XiGuaOhh/codex-prism v0.4.7. Added the
+    opt-in Obsidian Lite preset, companion anchoring, on-input caret,
+    wallpaper suspension and switch regressions. Dark color values adapted
+    from RMvdesi/obsidian-prism. Also adjusted renderer scheduling and
+    generic account name detection in the local privacy check.
   - 2026-12-27 (v0.4.7) Integrated the wallpaper gallery scroll fix and
     regression test by jayjay9191 (#23) and high-frame-rate video import
     tests by jjj-n (#22).
