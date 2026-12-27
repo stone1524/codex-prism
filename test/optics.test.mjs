@@ -1,3 +1,4 @@
+/* Codex Prism · GPL-3.0-only · Modified 2026-12-27 for Obsidian Lite. */
 /* Codex Prism · GPL-3.0-only · Modified 2026-12-23 by XiGuaOhh. */
 /* Codex Prism · GPL-3.0-only · 2026-12-14 */
 import test from 'node:test';
@@ -9,7 +10,7 @@ import vm from 'node:vm';
 import { createDefaultConfig, normalizeConfig, MAX_LIBRARY, SCENES, HABITATS } from '../src/config/schema.mjs';
 import { saveWallpaperBuffer, clearWallpaper, updateConfigPatch, readConfig, readPreviews, ensureDataDirs, resolveWallpaperFilePath } from '../src/config/store.mjs';
 import { SPECTRUM } from '../src/config/spectrum.mjs';
-import { activeMediaKey, selectWallpaperFile, transferWallpaper } from '../src/daemon/wallpaper-media.mjs';
+import { activeMediaKey, selectWallpaperFile, transferWallpaper, wallpaperPreviews } from '../src/daemon/wallpaper-media.mjs';
 import { compileRuntimeBundle } from '../src/runtime/bundle-compiler.mjs';
 
 test('older settings preserve the linked image and do not turn on a wallpaper', () => {
@@ -58,6 +59,50 @@ function isolated(t) {
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   return dir;
 }
+test('Obsidian Lite is explicit and independent of gallery visibility and performance preferences', () => {
+  assert.equal(createDefaultConfig().obsidianLite,false);
+  for(const value of [undefined, null, 1, 'true', false]) {
+    const cfg=normalizeConfig({obsidianLite:value,hiddenTabs:['wallpaper'],performanceMode:true});
+    assert.equal(cfg.obsidianLite,false);
+  }
+  const cfg=normalizeConfig({obsidianLite:true});
+  assert.deepEqual(cfg,{...createDefaultConfig(),obsidianLite:true});
+  assert.equal(activeMediaKey({...cfg,wallpaper:{...SPECTRUM,enabled:true}}),'');
+});
+
+test('Obsidian Lite skips media and thumbnail reads, then restores the selected wallpaper across restarts',async t=>{
+  const home=isolated(t);
+  const sample={buffer:Buffer.from([1,2,3]),name:'lake.jpg',mime:'image/jpeg',thumb:'/9j/4AAQ'};
+  const {config:original,fileName}=saveWallpaperBuffer(sample,home);
+  const before=wallpaperPreviews(original,home);
+  assert.equal(before.thumbs[fileName],'data:image/jpeg;base64,'+sample.thumb);
+  assert.ok(activeMediaKey(original,home));
+  updateConfigPatch({obsidianLite:true},home);
+  const lite=readConfig(home);
+  assert.equal(lite.obsidianLite,true);
+  assert.deepEqual(lite.wallpaper,original.wallpaper);
+  assert.equal(activeMediaKey(lite,home),'');
+  assert.deepEqual(wallpaperPreviews(lite,home,before.key),{key:null,thumbs:{}});
+  assert.deepEqual(wallpaperPreviews(lite,home,null),{key:null});
+  await transferWallpaper({evaluate(){assert.fail('Unexpected media transfer');}},lite,home);
+  const restored=updateConfigPatch({obsidianLite:false},home);
+  assert.deepEqual(restored,original);
+  assert.equal(activeMediaKey(restored,home),activeMediaKey(original,home));
+  assert.deepEqual(wallpaperPreviews(restored,home,null),before);
+  assert.deepEqual(wallpaperPreviews(restored,home,before.key),{key:before.key});
+});
+
+test('suspending wallpaper during an upload to the renderer cancels remaining slices',async t=>{
+  const home=isolated(t);
+  const {config}=saveWallpaperBuffer({buffer:Buffer.alloc(315_011,0xa7),mime:'video/mp4',name:'loop.mp4'},home);
+  const job=new AbortController(),context={window:{}};
+  await transferWallpaper({evaluate(source){
+    vm.runInNewContext(source,context);
+    if(context.window.__codexPrismIncomingMedia.length===1)job.abort();
+  }},config,home,job.signal);
+  assert.equal(context.window.__codexPrismIncomingMedia.length,1);
+});
+
 test('library deduplicates, stores thumbnails separately and preserves the migrated backup', t => {
   const home=isolated(t);
   const migrated='migrated-background.png';

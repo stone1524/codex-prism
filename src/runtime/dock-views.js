@@ -117,7 +117,7 @@ function nativeExportCard(ui) {
   const title=text('复制原生主题','Copy native theme');
   const copy=button('chip primary',title,async()=>{
     let host;
-    if (palette()==='host') {
+    if (palette()==='host' || lite()) {
       const style=getComputedStyle(de);
       const ctx=doc.createElement('canvas').getContext('2d');
       const hex=key=>{
@@ -128,7 +128,7 @@ function nativeExportCard(ui) {
       };
       host=[mode(),hex('surface'),hex('ink'),hex('accent')];
     }
-    const code=nativeTheme({skin:palette(),accent:config.accent,tint:colors.colors?.[1],host,
+    const code=nativeTheme({skin:lite()?'host':palette(),accent:lite()?'follow':config.accent,tint:colors?.colors?.[1],host,
       uiFont:config.uiFont,codeFont:config.codeFont});
     if (!code) {ui.toast(text('请选择一套 Prism 配色后重试','Choose a Prism palette first'));return;}
     try {
@@ -161,7 +161,20 @@ function calendarSettings(ui){
     button('chip',clear,()=>ui.ask(text('清空本机所有热力图记录？此操作无法撤销。','Clear all local heatmap data? This cannot be undone.'),
       text('确认清空','Clear data'),()=>heat.change({},true))));
 }
+function obsidianLiteCard(){
+  // Older hosts accept live UI updates, but cannot persist this option or
+  // suspend wallpaper transfers. Never advertise an unsupported setting.
+  if(initial.obsidianLite===undefined)return [];
+  const label=text('黑曜轻量模式','Obsidian Lite');
+  const help=text(
+    '采用黑曜深色，暂停壁纸、任务反馈和用量扫描。保留桌宠与输入光标。关闭后恢复原有设置。',
+    'Use Obsidian dark colors and pause wallpapers, task feedback and usage scans. Keep pets and typing effects. Turn off to restore your settings.');
+  const control=toggle(label,lite(),obsidianLite=>patchConfig({obsidianLite}),help);
+  control.dataset.setting='obsidianLite';
+  return [card(line(label,control),note(help))];
+}
 function appearanceView(ui) {
+  if(lite())return [...obsidianLiteCard(),nativeExportCard(ui)];
   const usageToggle=(key,label,help)=>line(label,toggle(label,config[key],on=>patchConfig({[key]:on}),help));
   const themes = el('div','theme-grid');
   const auto = config.themeMode === 'auto';
@@ -211,7 +224,7 @@ function appearanceView(ui) {
   return [
     el('section','themes',heading(text('配色方案','Palette'),el('label','mini-switch',follow,toggle(follow,auto,on=>patchConfig({themeMode:on?'auto':mode()}),
       text('跟随 Codex 的深色或浅色模式切换配色。','Match the light or dark mode selected in Codex.')))),themes),
-    surfaces,
+    ...obsidianLiteCard(),surfaces,
     card(heading(text('对话用量','Conversation usage')),
       usageToggle('contextCapsule',text('上下文胶囊','Context capsule'),text('显示这次对话已使用的上下文比例。','Show how much of the context window this chat has used.')),
       usageToggle('hideNativeRing',text('隐藏原生上下文圆环','Hide native context ring'),text('只隐藏 Codex 自带的圆环。开启上下文胶囊后，可悬停查看原生详情。','Hide the Codex ring. Hover the Context capsule for native details when available.')),
@@ -325,6 +338,10 @@ function motionView(ui) {
     control.dataset.setting=key;
     return el('div','cp-motion-option',el('div','',el('strong','',label),note(hint)),control);
   }
+  if(lite())return [...obsidianLiteCard(),card(
+    option('smoothCaret',text('平滑光标','Smooth caret'),text('输入时启动，切换对话时使用原生光标。','Start on input and keep the native caret during navigation.')),
+    option('onDemand',text('空闲时暂停装饰','Pause idle effects'),text('空闲约 1.2 秒后暂停桌宠。','Rest companions after 1.2 seconds of inactivity.')),
+    option('blurSaver',text('切换窗口时暂停动效','Pause effects on blur'),text('失去焦点时暂停桌宠。','Rest companions in unfocused windows.')))];
   const previews=el('div','tricks task-previews');
   for(const [kind,name] of [['editing',text('写代码','Coding')],['testing',text('测试','Tests')],['approval',text('待确认','Approval')]]) {
     const b=button('chip',name,()=>{
@@ -539,9 +556,9 @@ function mascotView(ui) {
         text('在主力桌宠旁显示小螃蟹。','Add small crabs beside the main companions.'))),
       line(sleep,toggle(sleep,pet.sleepOnIdle,v=>update({sleepOnIdle:v}),
         text('长时间没有操作时，桌宠会摆出睡觉的姿势。','Let pets take a nap after a long period of inactivity.')))),
-    card(heading(taskLabel,toggle(taskLabel,pet.taskReactions,v=>update({taskReactions:v}),
+    ...(lite()?[]:[card(heading(taskLabel,toggle(taskLabel,pet.taskReactions,v=>update({taskReactions:v}),
       text('让桌宠在发送、完成、出错和停止时做出动作。','Let pets react to sending, completion, errors and stops.'))),
-      taskButtons,note(text('点击预览动作。手动停止时，伙伴会点头收工。','Preview a reaction. Stopping a reply gets a nod.'))),
+      taskButtons,note(text('点击预览动作。手动停止时，伙伴会点头收工。','Preview a reaction. Stopping a reply gets a nod.')))]),
     card(heading(text('互动','Play')),actions,
       note(!moving()?text('顺滑或灵动模式下可以互动。','Select Smooth or Ultra to play.'):text('拖动伙伴可以换位置，长按可以抚摸。','Drag a companion to move it. Hold to pet it.'))),
     card(heading(text('桌面摆件','Desk ornaments')),
@@ -709,10 +726,10 @@ function systemView(ui) {
     card(line(title,prismSwitch(title)),
       line(lang,segments(lang,[['auto',text('自动','Auto')],['zh-CN','中文'],['en','EN']],config.language,v=>patchConfig({language:v}))),
       line(text('面板宽度','Dock width'),button('chip',config.dockWidth+' px',()=>patchConfig({dockWidth:424}),config.dockWidth+' px',icon('reload',13)))),
-    updateCard(ui),
+    ...obsidianLiteCard(),updateCard(ui),
     ...(ui.update.iconRepair === 'unsupported' ? [] : [shortcutCard(ui)]),
     supportCard(ui),
-    card(heading(text('显示页签','Visible tabs')),...tabInfo().slice(0,-1).map(([id,label])=>line(label,toggle(label,!config.hiddenTabs.includes(id),v=>ui.hide(id,!v),text('在面板右侧显示这个页签。隐藏后可在这里恢复。','Show this tab on the right. You can restore hidden tabs here.')))),
+    card(heading(text('显示页签','Visible tabs')),...tabInfo().slice(0,-1).filter(([id])=>!lite() || id!=='wallpaper').map(([id,label])=>line(label,toggle(label,!config.hiddenTabs.includes(id),v=>ui.hide(id,!v),text('在面板右侧显示这个页签。隐藏后可在这里恢复。','Show this tab on the right. You can restore hidden tabs here.')))),
       note(text('右键点击右侧页签也可以隐藏。','Right-click a tab to hide it.'))),
     card(heading(text('快捷键','Keyboard'),icon('keyboard')),
       line(text('开关面板','Toggle dock'),el('kbd','','Alt + Shift + P')),

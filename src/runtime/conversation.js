@@ -591,14 +591,16 @@ function mountConversation() {
   listen(win,'resize',scheduleScan);
   listen(win,'blur',focusBudget);
   listen(win,'focus',()=>{focusBudget();scheduleScan();});
-  function release() {
+  function release(permanent=false) {
     cancelSwitch();
     cancelAnimationFrame(rescanId);rescanId=0;
     endTyping(); clearTimeout(idleTimer);idleTimer=holdUntil=0;endScroll();
     resize.disconnect();observed.clear();observer.disconnect();
     syncThreadFade(null);
     for(const anim of active)anim.cancel();
-    if(sleeping && !disposed)feedback.suspend();else feedback.clear();
+    if(permanent)feedback.clear(true);
+    else if(sleeping && !disposed)feedback.suspend();
+    else feedback.clear();
     controls.destroy();tasks.destroy();glass.destroy();
     historyWindow.clear();releaseRim();releaseSky();
     heat.place(null,null);
@@ -630,6 +632,70 @@ function mountConversation() {
   return {
     apply:refresh, preview:feedback.preview,
     tintChanged() { rim?.refreshWpSpec(); sky?.invalidate(); glyphs?.invalidate(); wake(280); },
-    destroy(){ readingClock.stop(); release(); },
+    destroy(){
+      // Ending a scroll or IME composition can queue a final scan. An old
+      // renderer must never run it after its replacement has taken over.
+      sleeping=true;
+      readingClock.stop();
+      release(true);
+    },
   };
+}
+
+/* Obsidian Lite · GPL-3.0-only · 2026-12-27
+ * CSS positions a single stage so navigation never has to walk the transcript. */
+function mountIdleProfile(){
+  const anchors=CSS.supports('position-anchor','--cp-input') && CSS.supports('width','anchor-size(width, 0px)');
+  let slot, sleepTimer, scrollTimer, held=false, asleep=false;
+  const resting=()=>doc.hidden || (config.blurSaver && !doc.hasFocus());
+  function rest(next){
+    asleep=next;
+    mascot.rest(next);
+  }
+  function sleep(){clearTimeout(sleepTimer);rest(true);}
+  function wake(){
+    if(!slot || disposed || resting())return;
+    clearTimeout(sleepTimer);
+    rest(false);
+    if(config.onDemand)sleepTimer=setTimeout(sleep,1200);
+  }
+  function releaseScroll(){
+    clearTimeout(scrollTimer);
+    if(held){held=false;mascot.scrollHold(false);}
+  }
+  function remove(){
+    clearTimeout(sleepTimer);
+    releaseScroll();
+    mascot.destroy();
+    slot?.remove();slot=null;
+    de.removeAttribute('data-codex-prism-pinned-pet');
+  }
+  function apply(){
+    if(!anchors || !config.enabled || !config.mascot.enabled || (doc.hidden && config.deepSleep)){
+      remove();return;
+    }
+    if(!slot){
+      slot=doc.createElement('div');
+      slot.id='cp-obsidian-slot';
+      doc.body.append(slot);
+    }
+    setAttr(de,'data-codex-prism-pinned-pet','1');
+    mascot.apply(null,'idle','',false,null,slot);
+    if(resting())sleep();else wake();
+  }
+  listen(doc,'visibilitychange',()=>{apply();caret.apply()});
+  listen(win,'blur',()=>{if(config.blurSaver)sleep()});
+  listen(win,'focus',wake);
+  listen(doc,'input',ev=>{if(ev.target.closest?.(editorSel))wake()},{capture:true});
+  listen(doc,'pointerdown',ev=>{
+    if(ev.target.closest?.('#cp-obsidian-slot,[data-composer-surface-variant]'))wake();
+    else if(ev.target.closest?.('[data-app-action-sidebar-thread-row]'))sleep();
+  },{capture:true,passive:true});
+  listen(doc,'scroll',()=>{
+    if(!slot || asleep || !config.freezeOnScroll)return;
+    if(!held){held=true;mascot.scrollHold(true);}
+    clearTimeout(scrollTimer);
+    scrollTimer=setTimeout(releaseScroll,180);
+  },{capture:true,passive:true});
+  return {apply,destroy:remove};
 }

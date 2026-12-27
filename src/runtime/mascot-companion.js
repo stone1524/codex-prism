@@ -179,9 +179,9 @@ function mountMascotCompanion() {
     setAttr(stage,'data-cp-resting',hold?'':null);
     rig.rest(hold);
   }
-  function apply(composer, task, activity, demo=false, turn=null) {
+  function apply(composer, task, activity, demo=false, turn=null, fixedSlot=null) {
     const pet = config.mascot;
-    const target = composer?.parentElement;
+    const target = fixedSlot || composer?.parentElement;
     if (!config.enabled || !pet.enabled || !target) return release();
     // The same pet can move with a cached conversation. Keep its canvases,
     // animation state and resize observer, but never reuse message observers.
@@ -219,7 +219,7 @@ function mountMascotCompanion() {
       anchor.append(stage);
       if(pinned && rail.scrollHeight-rail.clientHeight-rail.scrollTop>1) rail.scrollTop=rail.scrollHeight;
     }
-    followMessages(turn);
+    if (!fixedSlot) followMessages(turn);
     const nextTask=moving() && pet.taskReactions ? task : 'idle';
     if (live!==nextTask || !moving() || !pet.taskReactions) {
       clearTimeout(previewTimer); preview=null;
@@ -258,7 +258,8 @@ function mountMascotCompanion() {
     if (moving()) rig?.notify(event, data);
   }
   function type(ev) {
-    if (!rig || !moving() || ev.isComposing || !ev.target.matches?.(editorSel) || ev.target.parentElement?.closest(composerSel)?.parentElement !== anchor) return;
+    if (!rig || !moving() || ev.isComposing || !ev.target.matches?.(editorSel) ||
+        (!lite() && ev.target.parentElement?.closest(composerSel)?.parentElement !== anchor)) return;
     const now = performance.now();
     const mark = ev.data?.slice(-1);
     const punctuation = /^[?？!！]$/.test(mark || '');

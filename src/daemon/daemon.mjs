@@ -1,3 +1,4 @@
+/* Codex Prism · GPL-3.0-only · Modified 2026-12-27 for Obsidian Lite. */
 /* Codex Prism · GPL-3.0-only · Modified 2026-12-23 by XiGuaOhh. */
 /* Codex Prism · GPL-3.0-only · Modified 2026-12-21 by XiGuaOhh for Wallpaper Engine support. */
 /* Codex Prism · GPL-3.0-only · Modified 2026-12-20. Windows update recovery by Ghost1827 (#14). */
@@ -28,7 +29,6 @@ import {
   ensureDataDirs,
   getPaths,
   readConfig,
-  readPreviews,
   saveWallpaperBuffer,
   updateConfigPatch,
   writeConfig,
@@ -36,7 +36,7 @@ import {
 } from '../config/store.mjs';
 import { discoverActiveCodexEndpoint, probeCodexPackage } from '../platform/codex-env.mjs';
 import { repairShortcutIcon } from '../platform/win-launcher.mjs';
-import { activeMediaKey, selectWallpaperFile, transferWallpaper } from './wallpaper-media.mjs';
+import { activeMediaKey, selectWallpaperFile, transferWallpaper, wallpaperPreviews } from './wallpaper-media.mjs';
 import { compileRuntimeBundle, UPDATE_ACCESS, UI_INSTANCE } from '../runtime/bundle-compiler.mjs';
 import { createUpdater } from '../updates/service.mjs';
 
@@ -103,8 +103,23 @@ export async function runDaemon({ homeDir = os.homedir() } = {}) {
 
   let stopping = false;
   const sessions = new Map(); // targetId -> { session, pushedRevision, pushedMediaKey }
-  const engine = createEngine(paths.root);
+  let engine = createEngine(paths.root);
+  let media = new AbortController(), engineStopping;
   const uploads = new WeakMap();
+  // This is a runtime override. Do not clear imported images or overwrite the
+  // previous wallpaper selection when switching the profile on or off.
+  function syncMediaMode(cfg) {
+    if (cfg.obsidianLite === media.signal.aborted) return;
+    if (cfg.obsidianLite) {
+      media.abort();
+      for (const entry of sessions.values()) uploads.delete(entry);
+      engineStopping ??= engine.stop().finally(() => { engineStopping = undefined; });
+    } else {
+      media = new AbortController();
+      // The engine remembers windows it has already attached to.
+      engine = createEngine(paths.root);
+    }
+  }
   let lastEndpoint = '', lastBundle, lastState = '', stateTime = 0;
   function report(state) {
     const value=JSON.stringify(state);
@@ -162,17 +177,25 @@ export async function runDaemon({ homeDir = os.homedir() } = {}) {
 
   async function deliver(entry, cfg, forceMedia) {
     const { session } = entry;
+    const { signal } = media;
+    if (cfg.obsidianLite !== signal.aborted) return;
     const rev = computeConfigRev(cfg);
     const mKey = currentMediaKey(cfg);
     const needMedia = forceMedia || entry.pushedMediaKey !== mKey;
 
-    if (needMedia && mKey) await transferWallpaper(session, cfg, homeDir);
+    if (needMedia && mKey) {
+      await transferWallpaper(session, cfg, homeDir, signal);
+      if (signal.aborted) {
+        await session.evaluate('delete window.__codexPrismIncomingMedia; true;');
+        return;
+      }
+    }
 
-    const libraryKey = cfg.wallpaper.library.map(x => x.file).join('|');
+    const { key: libraryKey, thumbs } = wallpaperPreviews(cfg, homeDir, forceMedia ? undefined : entry.libraryKey);
     const payloadCfg = { ...cfg, _revision: rev };
-    if (forceMedia || entry.libraryKey !== libraryKey) payloadCfg._thumbs = readPreviews(cfg.wallpaper, homeDir);
+    if (thumbs) payloadCfg._thumbs = thumbs;
     const applied=await session.evaluate(
-      `window.__codexPrismApplyHostState && window.__codexPrismApplyHostState(${JSON.stringify(payloadCfg)}, ${JSON.stringify(needMedia)}, ${process.platform==='win32' && entry.mainWindow===true})`,
+      `window.__codexPrismApplyHostState && window.__codexPrismApplyHostState(${JSON.stringify(payloadCfg)}, ${JSON.stringify(needMedia)}, ${!cfg.obsidianLite && process.platform==='win32' && entry.mainWindow===true})`,
       { awaitPromise: true, timeoutMs: 15000 }
     );
     if(applied!==true)throw Error('Renderer did not accept Prism state');
@@ -201,7 +224,8 @@ export async function runDaemon({ homeDir = os.homedir() } = {}) {
     }
     const type = String(msg?.type || '');
     if (!entry.ready || entry.session.closed || stopping) return;
-    if(type==='engineGallery' && entry.mainWindow) return void engine.open(entry);
+    if (media.signal.aborted && (type.startsWith('wallpaper') || type.startsWith('engine'))) return;
+    if(type==='engineGallery' && entry.mainWindow && !engineStopping) return void engine.open(entry);
     if (type==='enginePreferences') return engine.save(entry,msg);
     if (type==='uiUpdate' || type==='repairShortcutIcon') {
       if(!stopping && !entry.attaching && !entry.session.closed && msg.access===UPDATE_ACCESS) {
@@ -223,15 +247,22 @@ export async function runDaemon({ homeDir = os.homedir() } = {}) {
       const patch = msg.patch;
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return;
       if (patch.wallpaper && typeof patch.wallpaper !== 'object') return;
+      if (media.signal.aborted || patch.obsidianLite === true) delete patch.wallpaper;
       if (patch.wallpaper) {
         const { wallpaper } = readConfig(homeDir);
         selectWallpaperFile(wallpaper, patch.wallpaper);
       }
       const nextCfg = updateConfigPatch(patch, homeDir);
+      syncMediaMode(nextCfg);
       configRev = computeConfigRev(nextCfg);
-      const mediaChange = currentMediaKey(nextCfg) !== entry.pushedMediaKey;
+      const mediaChange = Object.hasOwn(patch, 'obsidianLite') || currentMediaKey(nextCfg) !== entry.pushedMediaKey;
       if (!mediaChange && !entry.sync) entry.pushedRevision = configRev;
-      broadcastState(nextCfg, { skipEntry: mediaChange || entry.sync ? null : entry }).catch(() => {});
+      // A queued sync can skip an intermediate Lite state. Force a refresh on
+      // exit even if both ends last reported the same selected file.
+      broadcastState(nextCfg, {
+        forceMedia: patch.obsidianLite === false,
+        skipEntry: mediaChange || entry.sync ? null : entry,
+      }).catch(() => {});
       return;
     }
     if (type === 'resetConfig') {
@@ -240,6 +271,7 @@ export async function runDaemon({ homeDir = os.homedir() } = {}) {
       // Preserve imported wallpaper reference unless user removes it explicitly
       def.wallpaper = { ...def.wallpaper, file: cur.wallpaper.file, name: cur.wallpaper.name, mime: cur.wallpaper.mime, kind: cur.wallpaper.kind, library: cur.wallpaper.library, favorites: cur.wallpaper.favorites, recent: cur.wallpaper.recent, enabled: false };
       const nextCfg = writeConfig(def, homeDir);
+      syncMediaMode(nextCfg);
       configRev = computeConfigRev(nextCfg);
       broadcastState(nextCfg, { forceMedia: false }).catch(() => {});
       return;
@@ -325,7 +357,8 @@ export async function runDaemon({ homeDir = os.homedir() } = {}) {
   async function cleanupAndExit(reason) {
     if (stopping) return;
     stopping = true;
-    await engine.stop();
+    media.abort();
+    await (engineStopping || engine.stop());
     appendLog(`Daemon stopping (${reason})`, homeDir);
     for (const entry of sessions.values()) {
       try {
@@ -364,6 +397,7 @@ export async function runDaemon({ homeDir = os.homedir() } = {}) {
     }
 
     const cfg = readConfig(homeDir);
+    syncMediaMode(cfg);
     const nextCfgRev = computeConfigRev(cfg);
     try {
       lastBundle = compileRuntimeBundle(cfg,updater.ui);
@@ -446,7 +480,7 @@ export async function runDaemon({ homeDir = os.homedir() } = {}) {
             }
             entry.ready=true;
             ready.push(entry);
-            if (entry.mainWindow && cfg.enabled && cfg.wallpaper.enabled) engine.attach(entry);
+            if (entry.mainWindow && !media.signal.aborted && !engineStopping && cfg.enabled && cfg.wallpaper.enabled) engine.attach(entry);
           } catch(err){
             complete=false;
             entry?.session.close();

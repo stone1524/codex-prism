@@ -1,3 +1,4 @@
+/* Modified 2026-12-27 for the optional Obsidian Lite profile. */
 /**
  * Codex Prism — Single-source Configuration Schema & Sanitization
  * Licensed under GPL-3.0-only (Ported from RMvdesi/obsidian-prism for OpenAI Codex Desktop)
@@ -56,6 +57,7 @@ export function createDefaultConfig() {
     motionLevel: 'smooth',
     smoothCaret: true,
     performanceMode: false,
+    obsidianLite: false,
     adaptiveFps: true,
     freezeOnScroll: true,
     longChat: true,
@@ -199,6 +201,7 @@ export function normalizeConfig(raw) {
     lightPreset: pickEnum(src.lightPreset, LIGHT_PRESETS, def.lightPreset),
     motionLevel: pickEnum(src.motionLevel, MOTION_LEVELS, def.motionLevel),
     performanceMode: src.performanceMode === true,
+    obsidianLite: src.obsidianLite === true,
     adaptiveFps: src.adaptiveFps !== false,
     freezeOnScroll: typeof src.freezeOnScroll === 'boolean' ? src.freezeOnScroll : def.freezeOnScroll,
     longChat: src.longChat !== false,

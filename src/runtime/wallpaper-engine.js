@@ -273,7 +273,9 @@
 
     async function uploadMediaFile(file, sendHost) {
       const { mime, kind, thumb } = await validateMediaFile(file);
+      if (destroyed) return;
       const ab = await file.arrayBuffer();
+      if (destroyed) return;
       const b64 = arrayBufferToBase64(ab);
       const chunkSize = 200_000;
       const totalChunks = Math.ceil(b64.length / chunkSize);

@@ -10,6 +10,9 @@ function mountSmoothCaret() {
     controller = null;
   }
   function queue(typing = false, refresh = false) {
+    // Automatic focus on navigation shouldn't create and then tear down
+    // a caret overlay. Keep the native caret until typing or composition.
+    if (!controller && !typing && lite()) return;
     if (!enabled()) return stop();
     if (!controller) controller = caretCore.createSmoothCaretController({
       isDestroyed: () => disposed, isEnabled: enabled, setAttrIfChanged: setAttr, runGuardedMut: fn => fn(),

@@ -634,7 +634,7 @@ function mountTokenCalendar(){
   let prefs=readPrefs(),days=prefs.enabled?readDays():{},box,area,root,dirty=false,saveTimer,clock;
   const cursors=new Map();
   const warn=()=>dock?.toast(text('本机存储不可用，未能保存用量。','Local storage unavailable. Usage could not be saved.'));
-  const active=()=>prefs.enabled && config.enabled && !disposed;
+  const active=()=>prefs.enabled && config.enabled && !lite() && !disposed;
   function save(){
     clearTimeout(saveTimer);saveTimer=0;
     if(!dirty)return;

@@ -16,6 +16,7 @@
   "motionLevel": "smooth",
   "smoothCaret": true,
   "performanceMode": false,
+  "obsidianLite": false,
   "adaptiveFps": true,
   "freezeOnScroll": true,
   "longChat": true,

@@ -47,7 +47,12 @@ function mountPrismDock() {
   };
   const observer = new ResizeObserver(schedulePosition);
   const watchedBars=new Set();
-  const visibility=new MutationObserver(schedulePosition);
+  let headerTimer=0;
+  const visibility=new MutationObserver(()=>{
+    if(!lite() || open)return schedulePosition();
+    clearTimeout(headerTimer);
+    headerTimer=setTimeout(schedulePosition,180);
+  });
   const visibilityAttrs=['hidden','aria-hidden','inert','class','style','data-app-shell-active-page'];
   function watchBars(bars) {
     // A hidden bar may return without a route event. Keep its size observer
@@ -219,8 +224,9 @@ function mountPrismDock() {
     patchConfig({hiddenTabs:[...list]});
     if (hidden) toast(tabInfo().find(t=>t[0]===id)[1]+text('页签已隐藏',' tab hidden'),text('撤销','Undo'),()=>{hide(id,false);show(id);});
   }
+  const hidden=id=>config.hiddenTabs.includes(id) || (lite() && id==='wallpaper');
   function show(id) {
-    if (!views[id] || config.hiddenTabs.includes(id) || confirmNode) return;
+    if (!views[id] || hidden(id) || confirmNode) return;
     const changed=activeTab!==id;
     activeTab=id;
     main.scrollTop=0;
@@ -232,7 +238,7 @@ function mountPrismDock() {
   }
   function render(force=false) {
     if (!open || disposed) return;
-    if (config.hiddenTabs.includes(activeTab)) activeTab='system';
+    if (hidden(activeTab)) activeTab='system';
     const current=JSON.stringify([activeTab,config,heat.prefs,mode(),de.lang,motion(),ui.busy,ui.filter]);
     if (!force && current===lastRender) return;
     lastRender=current;
@@ -248,9 +254,9 @@ function mountPrismDock() {
     head.replaceChildren(el('div','dock-head-top',el('h2','dock-title',mark(),'Prism Dock',el('small','',name)),
       el('div','dock-head-actions',pin,prismSwitch(on),close)));
     const top=el('div','rail-top-group'), bottom=el('div','rail-bottom-group');
-    const visible=tabs.filter(t=>!config.hiddenTabs.includes(t[0]));
+    const visible=tabs.filter(t=>!hidden(t[0]));
     for (const [idx,[id,label]] of tabs.entries()) {
-      if (config.hiddenTabs.includes(id)) continue;
+      if (hidden(id)) continue;
       const b=button('rail-btn'+(id===activeTab?' is-active':''),label,()=>show(id),icon(id,19),el('span','',label));
       b.title=label+'   ·   '+(idx+1)+(id==='system'?'':text('   ·   右键隐藏','   ·   Right-click to hide'));
       b.dataset.tab=id; b.dataset.focus='tab/'+id;
@@ -282,12 +288,16 @@ function mountPrismDock() {
     }
   }
   function apply() {
+    if(lite() && ui.busy){
+      clearTimeout(busyTimer);
+      importing=ui.busy=false;
+    }
     host.dataset.theme=mode();
     host.dataset.lightPaper=config.lightPreset;
-    host.dataset.darkTone=config.darkPalette;
-    host.dataset.accent=config.accent;
-    setAttr(host,'data-tinted',colors.colors?'1':null);
-    setAttr(host,'data-glass',config.liquidGlass && config.glassStrength>0?'1':null);
+    host.dataset.darkTone=lite()?'obsidian':config.darkPalette;
+    host.dataset.accent=lite()?'follow':config.accent;
+    setAttr(host,'data-tinted',colors?.colors?'1':null);
+    setAttr(host,'data-glass',!lite() && config.liquidGlass && config.glassStrength>0?'1':null);
     host.dataset.motion=motion();
     handle.setAttribute('aria-label',text('面板宽度','Resize dock'));
     rail.setAttribute('aria-label',text('设置分类','Settings tabs'));
@@ -306,12 +316,13 @@ function mountPrismDock() {
   upload.onchange=async()=>{
     const file=upload.files?.[0];
     upload.value='';
-    if (!file || ui.busy) return;
+    if (!file || ui.busy || !paper) return;
+    const engine=paper;
     importing=true;ui.loading();render();
     toast(text('正在导入…','Importing…'));
     try {
-      await paper.uploadMediaFile(file,sendHost);
-    } catch (error) {mediaError(error.message);}
+      await engine.uploadMediaFile(file,sendHost);
+    } catch (error) {if(!disposed && engine===paper)mediaError(error.message);}
   };
   handle.onpointerdown=e=>{
     if (e.button!==0 || !open) return;
@@ -373,6 +384,7 @@ function mountPrismDock() {
     },
     destroy() {
       clearTimeout(updateTimer); clearTimeout(iconTimer); clearTimeout(busyTimer); clearTimeout(toastTimer); cancelAnimationFrame(positionId);
+      clearTimeout(headerTimer);
       visibility.disconnect(); watchedBars.clear();
       observer.disconnect(); titlebar?.removeAttribute('data-codex-prism-titlebar-anchor');
       titlebar?.removeAttribute('data-cp-fixed-title');

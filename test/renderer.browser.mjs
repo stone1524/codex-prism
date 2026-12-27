@@ -2229,6 +2229,28 @@ async function taskWindows(t,markup=html,compile=compileRuntimeBundle){
   };
   return open;
 }
+test('switching to Obsidian Lite releases task clocks across repeated profile changes',async t=>{
+  const open=await taskWindows(t);
+  const page=await open('index');
+  await page.evaluate(()=>{
+    window.closedClocks=0;
+    const close=BroadcastChannel.prototype.close;
+    BroadcastChannel.prototype.close=function(){
+      if(this.name.startsWith('codex-prism:task-clock-v1:'))closedClocks++;
+      return close.call(this);
+    };
+  });
+  await runningTab(page,'clock-test','10000001-0102-4000-8000-000000000004','正在编辑');
+  for(const count of [1,2]){
+    await untilTask(page,'editing');
+    await page.waitForFunction(n=>sent.length>=n,count,{timeout:3000});
+    await hostPatch(page,{obsidianLite:true});
+    assert.equal(await page.evaluate(()=>window.closedClocks),count);
+    assert.equal(await page.locator('#codex-prism-task-island').count(),0);
+    await hostPatch(page,{obsidianLite:false});
+  }
+});
+
 test('task clocks keep unowned short IDs inside their own view and window',async t=>{
   const open=await taskWindows(t);
   const a=await open('index'),b=await open('detached-window');
@@ -3934,7 +3956,7 @@ if(previousCompiler) test('26.1212 sidebar and dock update and roll back on the 
 test('Usage switches and cache scope sync on an old UI host, survive rollback and migrate only display preferences',async t=>{
   const cfg=normalizeConfig({language:'zh-CN',motionLevel:'off',mascot:{enabled:false}});
   const legacy={...cfg};
-  for(const key of ['cacheHitRate','outputTps','contextCapsule','cacheScope','hideNativeRing'])delete legacy[key];
+  for(const key of ['cacheHitRate','outputTps','contextCapsule','cacheScope','hideNativeRing','obsidianLite'])delete legacy[key];
   const ui={version:BASE_VERSION,files:uiSources()};
   const old=previousCompiler && previousCompiler.BASE_VERSION.startsWith('0.2.') ? previousCompiler : null;
   const preview=old ? old.compileRuntimeBundle(legacy,ui).script :
@@ -3995,7 +4017,7 @@ test('v0.2.0 host accepts updated UI sources, keeps choices through sync, rollba
   const cfg=normalizeConfig({language:'zh-CN',themeMode:'dark',motionLevel:'off',
     mascot:{species:'dragon',group:'solo',enabled:true,winter:true}});
   const legacy=structuredClone(cfg);
-  for(const k of ['dotBackground','immersiveTitle','titleStyle','contextCapsule','cacheHitRate','outputTps','cacheScope','hideNativeRing'])delete legacy[k];
+  for(const k of ['dotBackground','immersiveTitle','titleStyle','contextCapsule','cacheHitRate','outputTps','cacheScope','hideNativeRing','obsidianLite'])delete legacy[k];
   for(const k of ['customTeam','lineup','winterPets','snow'])delete legacy.mascot[k];
   // CI can supply an unpacked v0.2.0 ZIP. A plain checkout exercises the
   // same renderer entry points without the newer settings.
@@ -5104,4 +5126,189 @@ test('Warm message bubbles keep native Markdown readable across theme changes',a
   await check('rgb(16, 43, 80)');
   await hostPatch(page,{...cfg,enabled:false});
   await check('rgb(16, 43, 80)');
+});
+
+test('Obsidian Lite follows cached composers without scanning history or drawing a caret on autofocus', async t => {
+  // Clone the host markup before Prism mounts, so neither view inherits any plugin nodes.
+  const start=html.indexOf('<div data-app-action-timeline-scroll>');
+  const end=html.indexOf('</main>',start);
+  const rail=html.slice(start,end);
+  const turns='<article data-turn-transcript><div data-user-message-bubble>Hello</div><p>Reply</p></article>'.repeat(250);
+  const views=[true,false].map(active=>rail
+    .replace('data-app-action-timeline-scroll>', 'data-app-action-timeline-scroll data-app-shell-active-page="'+active+'"'+(active?'':' hidden')+'>'+turns)
+    .replace('data-composer-surface-variant=', 'style="max-width:'+(active?736:430)+'px" data-composer-surface-variant='));
+  const markup=html.slice(0,start)+views.join('')+html.slice(end);
+
+  // PRISM_SWITCH_BENCH=1 adds the same workload on the default renderer.
+  for (const obsidianLite of process.env.PRISM_SWITCH_BENCH==='1'?[false,true]:[true]) {
+    const page=await fixture(t,{obsidianLite,smoothCaret:true,mascot:{enabled:true}},markup);
+    if(!await page.evaluate(()=>CSS.supports('position-anchor','--input') && CSS.supports('width','anchor-size(width, 0px)'))){
+      t.skip('Requires CSS anchor positioning');
+      return;
+    }
+    page.setDefaultTimeout(3000);
+    await page.waitForSelector('#codex-prism-mascot-host',{state:'attached'});
+    const result=await page.evaluate(async lite=>{
+      const pages=[...document.querySelectorAll('[data-app-action-timeline-scroll]')];
+      const editors=pages.map(p=>p.querySelector('[contenteditable=true]'));
+      const boxes=pages.map(p=>p.querySelector('[data-composer-surface-variant]'));
+      const pet=document.getElementById('codex-prism-mascot-host');
+      const frames=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+      const settle=()=>new Promise(resolve=>setTimeout(resolve,220));
+      await frames();
+      await settle();
+      const counts={history:0,composers:0,mounts:0,carets:0};
+      const times=[];
+      const observer=new MutationObserver(records=>{
+        for(const change of records) for(const node of change.addedNodes){
+          if(node.id==='codex-prism-mascot-host')counts.mounts++;
+          if(node.classList?.contains('cp-smooth-caret'))counts.carets++;
+        }
+      });
+      observer.observe(document.body,{childList:true,subtree:true});
+      const originals=[Document.prototype,Element.prototype].map(proto=>[proto,proto.querySelectorAll]);
+      for(const [proto,query] of originals)proto.querySelectorAll=function(selector){
+        if(/data-turn-transcript|data-user-message-bubble/.test(selector))counts.history++;
+        if(/data-composer-surface-variant/.test(selector))counts.composers++;
+        return query.call(this,selector);
+      };
+      try {
+        for(let i=0;i<8;i++){
+          const from=i%2,to=1-from;
+          const start=performance.now();
+          pages[from].hidden=true;
+          pages[from].dataset.appShellActivePage='false';
+          pages[to].hidden=false;
+          pages[to].dataset.appShellActivePage='true';
+          editors[to].focus({preventScroll:true});
+          await frames();
+          times.push(performance.now()-start);
+          // Allow deferred reconciliation to run without including this delay in frame timings.
+          await settle();
+          if(document.activeElement!==editors[to])throw Error('Focus left the active composer');
+          if(!lite)continue;
+          if(!pet.isConnected || pet!==document.getElementById('codex-prism-mascot-host'))throw Error('Pet replaced');
+          const host=pet.parentElement.getBoundingClientRect(),box=boxes[to].getBoundingClientRect();
+          if(['left','top','width'].some(k=>Math.abs(host[k]-box[k])>1))throw Error('Stale pet anchor');
+        }
+      } finally {
+        observer.disconnect();
+        for(const [proto,query] of originals)proto.querySelectorAll=query;
+      }
+      return {counts,framesMs:times.map(Math.round)};
+    },obsidianLite);
+    t.diagnostic(JSON.stringify({obsidianLite,...result}));
+    if(obsidianLite){
+      assert.deepEqual(result.counts,{history:0,composers:0,mounts:0,carets:0});
+      assert.equal(await page.locator('#codex-prism-wallpaper-layer').count(),0);
+      await page.keyboard.type('test');
+      await page.waitForSelector('.cp-smooth-caret',{state:'attached'});
+    }
+    await page.evaluate(()=>window.__codexPrismDispose());
+    assert.equal(await page.locator('#codex-prism-mascot-host,#cp-obsidian-slot,.cp-smooth-caret,#codex-prism-dock-host').count(),0);
+  }
+});
+
+test('Obsidian Lite is opt-in, restores the gallery and accepts live UI updates',async t=>{
+  const cfg=normalizeConfig({language:'en',themeMode:'dark',darkPalette:'warm',mascot:{enabled:true},
+    wallpaper:{enabled:true,scene:'aurora'},autoTint:false});
+  const ui={version:BASE_VERSION,files:uiSources()};
+  const page=await fixture(t,cfg,html,initial=>compileRuntimeBundle(initial,ui));
+  page.setDefaultTimeout(3500);
+  await page.evaluate(()=>{
+    window.patches=[];
+    window.__codexPrismHostCall=raw=>{
+      const msg=JSON.parse(raw);
+      if(msg.type==='patchConfig')window.patches.push(msg.patch);
+    };
+  });
+  const mode=page.locator('[data-setting="obsidianLite"]');
+  const gallery=page.locator('[data-tab="wallpaper"]');
+  const layer=page.locator('#codex-prism-wallpaper-layer');
+  const palette=()=>page.evaluate(()=>document.documentElement.dataset.codexPrismSkin);
+  await page.keyboard.press('Alt+Shift+p');
+  for(let i=0;i<2;i++){
+    assert.equal(await palette(),'warm');
+    assert.equal(await layer.count(),1);
+    assert.equal(await gallery.count(),1);
+    await mode.click();
+    assert.equal(await layer.count(),0);
+    assert.equal(await gallery.count(),0);
+    assert.equal(await palette(),'obsidian');
+    assert.equal(await page.locator('[data-app-shell-main-surface]').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(11, 11, 14)');
+    await mode.click();
+  }
+  assert.equal(await layer.count(),1);
+  assert.deepEqual(await page.evaluate(()=>window.patches),[true,false,true,false].map(obsidianLite=>({obsidianLite})));
+  await gallery.click();
+  await page.evaluate(c=>{
+    window.__codexPrismIncomingMedia=['discard'];
+    window.__codexPrismApplyHostState({...c,obsidianLite:true},true,true);
+  },cfg);
+  assert.equal(await page.evaluate(()=>window.__codexPrismIncomingMedia),undefined);
+  assert.equal(await gallery.count(),0);
+  assert.equal(await page.locator('[data-tab="system"]').getAttribute('aria-current'),'page');
+  await page.evaluate(c=>window.__codexPrismApplyHostState(c,false),cfg);
+  assert.equal(await layer.count(),1);
+  assert.equal(await palette(),'warm');
+  assert.equal(await page.locator('#cp-obsidian-slot').count(),0);
+  assert.equal(await page.locator('#codex-prism-mascot-host').count(),1);
+});
+
+test('Obsidian Lite suspends the opted-in usage calendar until normal rendering resumes',async t=>{
+  const open=await taskWindows(t,heatHome);
+  const page=await open('index');
+  await enableHeat(page);
+  await hostPatch(page,{obsidianLite:true});
+  const writer=on=>page.waitForFunction(async expected=>
+    (await navigator.locks.query()).held.some(l=>l.name.startsWith('codex-prism:heat:'))===expected,
+    on,{timeout:3000});
+  await writer(false);
+  assert.equal(await page.locator('#codex-prism-heatmap').count(),0);
+  await hostPatch(page,{obsidianLite:false});
+  await writer(true);
+});
+
+test('a suspended wallpaper import cannot finish after switching profiles twice',async t=>{
+  const page=await fixture(t,{language:'en'});
+  await page.evaluate(async()=>{
+    const input=document.querySelector('#codex-prism-dock-host').shadowRoot.querySelector('input[type=file]');
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=8;
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve));
+    const image=new File([blob],'fixture.png',{type:'image/png'});
+    const bytes=await image.arrayBuffer();
+    image.arrayBuffer=()=>new Promise(resolve=>{window.finishRead=()=>resolve(bytes);});
+    Object.defineProperty(input,'files',{value:[image]});
+    window.uploads=[];
+    window.__codexPrismHostCall=raw=>{
+      const {type}=JSON.parse(raw);
+      if(type.startsWith('wallpaper'))window.uploads.push(type);
+    };
+    window.importResult=input.onchange();
+  });
+  await page.waitForFunction(()=>!!window.finishRead,null,{timeout:3500});
+  await hostPatch(page,{obsidianLite:true});
+  await hostPatch(page,{obsidianLite:false});
+  assert.deepEqual(await page.evaluate(async()=>{
+    window.finishRead();
+    await window.importResult;
+    return window.uploads;
+  }),[]);
+});
+
+test('old hosts and hidden gallery tabs do not activate Obsidian Lite',async t=>{
+  const cfg=normalizeConfig({hiddenTabs:['wallpaper'],themeMode:'dark',darkPalette:'warm',performanceMode:true});
+  const old={...cfg};
+  delete old.obsidianLite;
+  const ui={version:BASE_VERSION,files:uiSources()};
+  const page=await fixture(t,cfg,html,()=>({
+    script:compileRuntimeBundle(cfg,ui).script.replace('const initial = '+JSON.stringify(cfg)+';',()=> 'const initial = '+JSON.stringify(old)+';')
+  }));
+  await page.keyboard.press('Alt+Shift+p');
+  assert.equal(await page.locator('[data-setting="obsidianLite"]').count(),0);
+  assert.equal(await page.locator('html').getAttribute('data-codex-prism-skin'),'warm');
+  const normal=await fixture(t,cfg);
+  assert.equal(await normal.locator('html').getAttribute('data-codex-prism-lite'),null);
+  assert.equal(await normal.locator('html').getAttribute('data-codex-prism-skin'),'warm');
 });

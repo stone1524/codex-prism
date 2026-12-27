@@ -3,16 +3,20 @@
 let config = initial, disposed = false, dock, effects, mascot, caret, paper, colors, styleEl;
 let thumbs = Object.create(null), heat;
 const lifetime = new AbortController();
+// Settings and the dock survive a profile change. Listeners installed by a
+// conversation renderer belong to that renderer alone.
+let rendererLifetime, mountingRenderer=false, activeLite;
+const lite=()=>initial.obsidianLite!==undefined && config.obsidianLite===true;
 const reducedQuery = win.matchMedia('(prefers-reduced-motion: reduce)');
 const listen = (target, event, fn, options = {}) =>
-  target?.addEventListener(event, fn, { ...options, signal: lifetime.signal });
+  target?.addEventListener(event, fn, { ...options, signal: (mountingRenderer ? rendererLifetime : lifetime).signal });
 const setAttr = (el, name, val) => {
   if (val == null) el.removeAttribute(name);
   else if (el.getAttribute(name) !== String(val)) el.setAttribute(name, String(val));
 };
-const mode = () => config.themeMode === 'auto' ? (de.dataset.theme === 'light' ? 'light' : 'dark') : config.themeMode;
-const palette = () => mode() === 'dark' ? config.darkPalette : config.lightPreset;
-const spectrum = () => config.accent !== 'follow' ? config.accent :
+const mode = () => lite() ? 'dark' : config.themeMode === 'auto' ? (de.dataset.theme === 'light' ? 'light' : 'dark') : config.themeMode;
+const palette = () => lite() ? 'obsidian' : mode() === 'dark' ? config.darkPalette : config.lightPreset;
+const spectrum = () => lite() ? 'default' : config.accent !== 'follow' ? config.accent :
   ['warm', 'alabaster'].includes(palette()) ? 'warm' : 'default';
 const motion = () => config.enabled && !reducedQuery.matches && de.dataset.reducedMotion !== 'true' ? config.motionLevel : 'off';
 const moving = () => ['smooth', 'ultra'].includes(motion());
@@ -204,16 +208,47 @@ function patchConfig(patch, save = true) {
   if (save) preferences.save(patch);
 }
 
+function syncRenderer(){
+  const next=lite();
+  if(activeLite===next)return;
+  rendererLifetime?.abort();
+  effects?.destroy();
+  effects=null;
+  caret.destroy();
+  mascot.destroy();
+  colors?.destroy();
+  paper?.destroy();
+  setAttr(de,'data-codex-prism-tint',null);
+  if(next){
+    win.__codexPrismEnginePanel?.dispose?.();
+    delete win.__codexPrismIncomingMedia;
+    thumbs=Object.create(null);
+  }
+  // Keep the existing signed UI file list. Omit full-only CSS from the
+  // active stylesheet without maintaining a second copy of the common rules.
+  styleEl.textContent=next ? STYLE_CSS.split('/* prism-full */').filter((_,i)=>i%2===0).join('') : STYLE_CSS;
+  paper=next ? null : mountWallpaperEngine({doc,win});
+  colors=next ? null : mountWallpaperColors();
+  rendererLifetime=new AbortController();
+  mountingRenderer=true;
+  try {
+    effects=next ? mountIdleProfile() : mountConversation();
+    activeLite=next;
+  } finally { mountingRenderer=false; }
+}
+
 function applyAll(refreshDock = true) {
   if (disposed) return;
+  syncRenderer();
   const on = config.enabled;
   const attrs = {
     enabled: +on, palette: config.darkPalette, 'light-preset': config.lightPreset,
-    theme: mode(), skin: palette(), accent: config.accent, motion: motion(),
-    'perf-mode': config.performanceMode ? 'performance' : null,
-    'reduce-codex-motion': config.reduceCodexMotion ? '1' : null,
-    'dot-background':config.dotBackground?'1':null,
-    'title-style':config.immersiveTitle?config.titleStyle:null,
+    theme: mode(), skin: palette(), accent: lite()?'follow':config.accent, motion: motion(),
+    lite:lite()?'1':null,
+    'perf-mode': lite() || config.performanceMode ? 'performance' : null,
+    'reduce-codex-motion': lite() || config.reduceCodexMotion ? '1' : null,
+    'dot-background':!lite() && config.dotBackground?'1':null,
+    'title-style':!lite() && config.immersiveTitle?config.titleStyle:null,
     corners: config.cornerStyle, bubble: config.bubbleStyle, glow: +(config.ambientGlow && config.intensity > 0),
     ligatures: +config.codeLigatures, 'ui-font': +(config.uiFont !== 'default'),
     'code-font': +(config.codeFont !== 'default'),
@@ -223,8 +258,8 @@ function applyAll(refreshDock = true) {
   styleVar('code-font', config.codeFont);
   styleVar('intensity', config.intensity / 100);
   styleVar('spring', moving() ? springLinear(motion() === 'ultra' ? 'default' : 'snappy').easing : 'ease-out');
-  paper.apply(config);
-  colors.apply(paper.media);
+  paper?.apply(config);
+  colors?.apply(paper.media);
   caret.apply();
   effects.apply();
   if (refreshDock) dock.apply();
@@ -234,6 +269,7 @@ function dispose() {
   if (disposed) return;
   disposed = true;
   lifetime.abort();
+  rendererLifetime?.abort();
   for (const object of [dock, effects, heat, mascot, caret, colors, paper]) {
     try { object?.destroy(); } catch (error) { console.warn('Prism cleanup', error.name); }
   }
@@ -255,14 +291,11 @@ function boot() {
   try {
     styleEl = doc.createElement('style');
     styleEl.id = 'codex-prism-styles';
-    styleEl.textContent = STYLE_CSS;
     doc.head.append(styleEl);
-    paper = mountWallpaperEngine({ doc, win });
-    colors = mountWallpaperColors();
     caret = mountSmoothCaret();
     mascot = mountMascotCompanion();
     heat = mountTokenCalendar();
-    effects = mountConversation();
+    syncRenderer();
     dock = mountPrismDock();
     const hostChanges = new MutationObserver(() => excluded() ? dispose() : applyAll());
     hostChanges.observe(de, { attributes: true, attributeFilter: ['data-theme', 'lang', 'data-codex-window-type', 'data-reduced-motion'] });
@@ -278,6 +311,12 @@ function boot() {
       const { _revision, _thumbs, ...settings } = next;
       if (_thumbs) thumbs = _thumbs;
       config = preferences.receive(settings);
+      syncRenderer();
+      if(lite()){
+        delete win.__codexPrismIncomingMedia;
+        includesMedia=false;
+        dock.engineSupport=false;
+      }
       win.__codexPrismStateRevision = String(_revision || '');
       if (includesMedia) {
         const parts = win.__codexPrismIncomingMedia;

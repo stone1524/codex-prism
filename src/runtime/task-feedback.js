@@ -353,10 +353,10 @@ function mountTaskFeedback(away) {
     if(demo){lastPhase=live.phase;started=timing?.at||0;dropIsland();stopFlow();}
     clearTimeout(demoTimer);demo=null;
   }
-  function clear(){
+  function clear(permanent=false){
     endDemo();dropIsland();stopFlow();
     live={phase:'idle'};lastPhase='idle';pane=box=null;started=0;timing=null;
-    if(disposed || !config.enabled)clocks.clear();
+    if(permanent || disposed || !config.enabled)clocks.clear();
   }
   function apply(target,main,state) {
     if(!config.enabled || !config.taskIsland)clocks.clear();
