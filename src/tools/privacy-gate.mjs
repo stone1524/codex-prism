@@ -29,6 +29,11 @@ function walkFiles(dir, out = []) {
 export function runPrivacyAndLicenseGate({ rootDir = REPO_ROOT } = {}) {
   const errors = [];
   const currentUser = os.userInfo().username;
+  // Common account names also occur in prose and selectors such as data-user-message.
+  // Only these fixed names need a home directory or an explicit identity field.
+  const accountContext = /^(?:user|root|admin|administrator|guest|runner|default)$/i.test(currentUser)
+    ? new RegExp(String.raw`(?:[/\\]+(?:Users|home)[/\\]+|\b(?:user|login|account)(?:[ ._-]?name)?["']?\s*[:=]\s*["']?)${currentUser}(?![\w.-])`, 'i')
+    : null;
 
   for (const rel of REQUIRED_LEGAL_FILES) {
     if (!fs.existsSync(path.join(rootDir, rel))) {
@@ -69,7 +74,7 @@ export function runPrivacyAndLicenseGate({ rootDir = REPO_ROOT } = {}) {
       continue;
     }
     const content = fs.readFileSync(full, 'utf8');
-    if (currentUser && currentUser.length >= 3 && content.includes(currentUser)) {
+    if (currentUser && currentUser.length >= 3 && (accountContext ? accountContext.test(content) : content.includes(currentUser))) {
       errors.push(`Detected local OS username leak in ${rel}`);
     }
     if (/C:\\Users\\[A-Za-z0-9._-]+/i.test(content) || /\/Users\/[A-Za-z0-9._-]+/.test(content)) {
