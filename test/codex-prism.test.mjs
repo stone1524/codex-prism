@@ -131,6 +131,25 @@ test('only pinned public codes and wallpaper assets pass the media check', t => 
   assert.ok(errors.some(msg => msg.includes('media artifact inside repository: src/runtime/support/extra.png')));
 });
 
+test('privacy gate distinguishes generic UI words from local account information', t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-privacy-'));
+  t.after(() => fs.rmSync(rootDir, {recursive: true, force: true}));
+  let localName = 'user';
+  t.mock.method(os, 'userInfo', () => ({ username: localName }));
+  const leaks = text => {
+    fs.writeFileSync(path.join(rootDir, 'fixture.txt'), text);
+    return runPrivacyAndLicenseGate({ rootDir }).errors.some(msg => msg.includes('OS username leak in fixture.txt'));
+  };
+  assert.equal(leaks('Each user has a [data-user-message] selector and a username.'), false);
+  assert.equal(leaks('username: userSetting'), false);
+  assert.equal(leaks(['D:', 'Users', localName, 'file'].join('\\')), true);
+  assert.equal(leaks(`/home/${localName}/file`), true);
+  assert.equal(leaks(JSON.stringify({username: localName.toUpperCase()})), true);
+  assert.equal(leaks(`account = "${localName}"`), true);
+  localName = 'fixture-792';
+  assert.equal(leaks(`unlabeled ${localName} in a comment`), true);
+});
+
 test('privacy and GPL-3.0 compliance gate passes cleanly', () => {
   const res = runPrivacyAndLicenseGate();
   assert.equal(res.ok, true, `Gate errors: ${res.errors.join('; ')}`);
